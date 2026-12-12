@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text-transform"
+version = "1.0.0"
+description = "Desktop text corrector and RU→EN translator on the GigaChat API (Windows)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "TextTransform contributors" }]
+keywords = ["gigachat", "text", "proofreading", "translation", "windows", "tray"]
+classifiers = [
+    "Environment :: Win32 (MS Windows)",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "requests==2.34.2",
+    "pystray==0.19.5",
+    "Pillow==11.0.0",
+    "Markdown==3.7",
+    "certifi==2024.12.14",
+]
+
+[project.scripts]
+text-transform = "text_transform.app:main"
+
+[tool.setuptools]
+packages = ["text_transform"]
+
+[tool.setuptools.package-data]
+text_transform = ["assets/*.pem"]
