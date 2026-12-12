@@ -1,5 +1,5 @@
 @echo off
-rem Launch TextFix without a console window.
+rem Launch TextTransform without a console window.
 cd /d "%~dp0"
 where pythonw.exe >nul 2>&1
 if %errorlevel%==0 (
