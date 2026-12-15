@@ -1,8 +1,8 @@
 requests==2.34.2
 pystray==0.19.5
-Pillow==11.0.0
-Markdown==3.7
-certifi==2024.12.14
+Pillow==13.0.0
+Markdown==3.11.4
+certifi==2026.11.20
 pymorphy3==2.0.6
 pymorphy3-dicts-ru==2.4.417150.4580142
 pyspellchecker==0.9.1
