@@ -59,6 +59,7 @@ DEFAULTS = {
     "keep_formatting": True,
     "highlight_changes": True,
     "normalize_dashes": True,
+    "spellcheck": True,
     "temperature": 0.0,
     "window_geometry": "",
 }

@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from . import config, markdown_tools, theme
+from . import config, markdown_tools, spellcheck, theme
 from .clipboard import get_html, get_plain_text, set_html_and_text, set_text
 from .gigachat import Client, GigaChatError
 from .history import History
@@ -144,6 +144,7 @@ class App:
         self.status_var = tk.StringVar(value="")
         self._status_job = None
         self._status_kind = "info"
+        self._spell_jobs: dict[str, str] = {}
         self._primary_state = "paste"
 
         outer = ttk.Frame(root, padding=(12, 10, 12, 10))
@@ -203,6 +204,9 @@ class App:
             widget.bind("<KeyPress>", self._on_key)
 
         self.input_text.bind("<<Modified>>", self._on_input_modified)
+        self.output_text.bind("<<Modified>>", self._on_output_modified)
+        spellcheck.start_loading()
+        self.root.after(400, self._poll_spell_ready)
 
         theme.paint_tree(self.root)
         theme.apply_titlebar(self.root)
@@ -216,6 +220,8 @@ class App:
         palette = theme.colors()
         self.input_text.tag_configure("err", background=palette["tag_err"])
         self.output_text.tag_configure("fix", background=palette["tag_fix"])
+        for widget in (self.input_text, self.output_text):
+            widget.tag_configure("spell", underline=True, foreground=palette["error"])
 
     def _apply_theme(self) -> None:
         theme.set_dark(theme.is_dark())
@@ -406,6 +412,48 @@ class App:
             pass
 
         self._reset_state()
+        self._schedule_spell(self.input_text)
+
+    def _on_output_modified(self, _event=None) -> None:
+        try:
+            if not self.output_text.edit_modified():
+                return
+            self.output_text.edit_modified(False)
+        except Exception:
+            return
+        self._schedule_spell(self.output_text)
+
+    def _schedule_spell(self, widget) -> None:
+        if not self.cfg.get("spellcheck", True):
+            return
+        key = str(widget)
+        job = self._spell_jobs.get(key)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._spell_jobs[key] = self.root.after(350, lambda: self._spellcheck_widget(widget))
+
+    def _poll_spell_ready(self) -> None:
+        if spellcheck.is_ready():
+            self._spellcheck_widget(self.input_text)
+            self._spellcheck_widget(self.output_text)
+        else:
+            self.root.after(400, self._poll_spell_ready)
+
+    def _spellcheck_widget(self, widget) -> None:
+        try:
+            if not self.cfg.get("spellcheck", True) or not spellcheck.is_ready():
+                widget.tag_remove("spell", "1.0", "end")
+                return
+            text = widget.get("1.0", "end-1c")
+            spans = spellcheck.misspelled_spans(text)
+            widget.tag_remove("spell", "1.0", "end")
+            for start, end in spans:
+                widget.tag_add("spell", f"1.0+{start}c", f"1.0+{end}c")
+        except Exception:
+            pass
 
     def _set_state(self, state: str) -> None:
         """Swap the right hand buttons: paste / fix+translate / copy."""
@@ -739,23 +787,31 @@ class App:
         format_var = tk.BooleanVar(value=bool(self.cfg.get("keep_formatting", True)))
         highlight_var = tk.BooleanVar(value=bool(self.cfg.get("highlight_changes", True)))
         dash_var = tk.BooleanVar(value=bool(self.cfg.get("normalize_dashes", True)))
+        spell_var = tk.BooleanVar(value=bool(self.cfg.get("spellcheck", True)))
         opts = ttk.Frame(tab_fix)
         opts.pack(fill="x", pady=(0, 8))
+        opts.columnconfigure(0, weight=1)
+        opts.columnconfigure(1, weight=1)
         ttk.Checkbutton(
             opts,
             text="Копировать с сохранением форматирования",
             variable=format_var,
-        ).pack(side="left")
+        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
         ttk.Checkbutton(
             opts,
             text="Подсвечивать правки",
             variable=highlight_var,
-        ).pack(side="left", padx=(18, 0))
+        ).grid(row=0, column=1, sticky="w", pady=(0, 4))
         ttk.Checkbutton(
             opts,
             text="Заменять длинные тире на дефис",
             variable=dash_var,
-        ).pack(side="left", padx=(18, 0))
+        ).grid(row=1, column=0, sticky="w")
+        ttk.Checkbutton(
+            opts,
+            text="Проверять орфографию",
+            variable=spell_var,
+        ).grid(row=1, column=1, sticky="w")
 
         ttk.Label(tab_fix, text="Системный промпт").pack(anchor="w")
         prompt_box = tk.Text(tab_fix, height=10, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1)
@@ -867,6 +923,13 @@ class App:
             self.cfg["keep_formatting"] = bool(format_var.get())
             self.cfg["highlight_changes"] = bool(highlight_var.get())
             self.cfg["normalize_dashes"] = bool(dash_var.get())
+            self.cfg["spellcheck"] = bool(spell_var.get())
+            if self.cfg["spellcheck"]:
+                self._schedule_spell(self.input_text)
+                self._schedule_spell(self.output_text)
+            else:
+                for widget in (self.input_text, self.output_text):
+                    widget.tag_remove("spell", "1.0", "end")
             self.keep_formatting.set(bool(format_var.get()))
             self.highlight_var.set(bool(highlight_var.get()))
             if not self.cfg["highlight_changes"]:

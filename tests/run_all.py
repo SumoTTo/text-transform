@@ -18,9 +18,10 @@ import support  # noqa: E402
 import test_clipboard  # noqa: E402
 import test_history  # noqa: E402
 import test_markdown  # noqa: E402
+import test_spellcheck  # noqa: E402
 import test_ui  # noqa: E402
 
-MODULES = (test_markdown, test_clipboard, test_history, test_ui)
+MODULES = (test_markdown, test_clipboard, test_history, test_spellcheck, test_ui)
 
 
 def main() -> int:
