@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from support import check
 from text_transform import clipboard, config, theme
-from text_transform.ui import App
+from text_transform.ui import App, _ResizeGrip
 
 
 def run() -> None:
@@ -87,6 +87,25 @@ def run() -> None:
                     tabs == ["Коррекция", "Перевод RU → EN", "Горячие клавиши", "Помощь"],
                     tabs,
                 )
+            grips = []
+
+            def find_grips(widget) -> None:
+                for child in widget.winfo_children():
+                    if isinstance(child, _ResizeGrip):
+                        grips.append(child)
+                    find_grips(child)
+
+            find_grips(windows[0])
+            check("resize grips present", len(grips) >= 3, len(grips))
+            if grips:
+                grip = grips[0]
+                target = grip._text
+                before = int(target.cget("height"))
+                grip._on_press(types.SimpleNamespace(y_root=0))
+                grip._on_drag(types.SimpleNamespace(y_root=150))
+                after = int(target.cget("height"))
+                check("drag changes text height", after > before, (before, after))
+
             windows[0].grab_release()
             windows[0].destroy()
 

@@ -30,3 +30,18 @@ def run() -> None:
     check("inline code skipped", spellcheck.misspelled_spans("здесь `перещёл` внутри") == [])
     check("urls skipped", spellcheck.misspelled_spans("см. https://example.com/перещёл") == [])
     check("abbreviations skipped", spellcheck.misspelled_spans("API и WPE — хорошо") == [])
+
+    candidates = spellcheck.suggest_candidates("перещёл")
+    check("candidate found for typo", "перешёл" in candidates, candidates)
+    check("name has no candidates", spellcheck.suggest_candidates("ДипСик") == [])
+
+    spellcheck.set_custom_words(["ДипСик", "промпту"])
+    check("custom words pass", spellcheck.misspelled_spans("ДипСик и промпту") == [])
+    spellcheck.set_custom_words([])
+    check("custom words cleared", len(spellcheck.misspelled_spans("ДипСик и промпту")) == 2)
+
+    hint = spellcheck.build_hint("Вчера он перещёл домой.")
+    check("hint names candidates", "перещёл" in hint and "перешёл" in hint, hint)
+    check("hint empty for clean text", spellcheck.build_hint("Всё хорошо.") == "")
+    hint_name = spellcheck.build_hint("Текст про ДипСик.")
+    check("hint marks unknown names", "вариантов нет" in hint_name, hint_name)

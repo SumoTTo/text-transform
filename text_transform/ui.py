@@ -8,6 +8,7 @@ import queue
 import re
 import threading
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 
 from . import config, markdown_tools, spellcheck, theme
@@ -110,6 +111,48 @@ def _span(tokens: list[tuple[str, int]], start: int, end: int) -> tuple[int, int
     return first, last_start + len(last_text.rstrip())
 
 
+class _ResizeGrip(tk.Label):
+    """Corner handle that resizes a Text widget by dragging."""
+
+    def __init__(self, text_widget: tk.Text, min_lines: int = 2, max_lines: int = 25) -> None:
+        super().__init__(
+            text_widget,
+            text="◢",
+            cursor="size_nw_se",
+            bd=0,
+            highlightthickness=0,
+            font=("Segoe UI", 8),
+        )
+        self._text = text_widget
+        self._min = min_lines
+        self._max = max_lines
+        self._start_y = 0
+        self._start_lines = 0
+        self.apply_colors()
+        self.place(relx=1.0, rely=1.0, anchor="se")
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+
+    def apply_colors(self) -> None:
+        palette = theme.colors()
+        try:
+            self.configure(background=palette["surface"], foreground=palette["muted"])
+        except Exception:
+            pass
+
+    def _on_press(self, event) -> None:
+        self._start_y = event.y_root
+        self._start_lines = int(self._text.cget("height"))
+
+    def _on_drag(self, event) -> None:
+        linespace = tkfont.Font(font=self._text.cget("font")).metrics("linespace") or 18
+        delta = event.y_root - self._start_y
+        lines = self._start_lines + round(delta / linespace)
+        lines = max(self._min, min(self._max, lines))
+        if lines != int(self._text.cget("height")):
+            self._text.configure(height=lines)
+
+
 class App:
     def __init__(self, root: tk.Tk, cfg: dict) -> None:
         self.root = root
@@ -198,6 +241,7 @@ class App:
         self.input_text = self._text_area(in_frame, height=8)
         self.output_text = self._text_area(out_frame, height=8)
         self._configure_tags()
+        spellcheck.set_custom_words(self.cfg.get("custom_words") or [])
 
         # Bind by virtual key code so the hotkeys work with any keyboard layout.
         for widget in (root, self.input_text, self.output_text, self.status_label):
@@ -240,9 +284,21 @@ class App:
                 theme.paint_tree(window)
                 theme.apply_titlebar(window)
 
+        self._refresh_grips()
         self._configure_tags()
         color = theme.error() if self._status_kind == "error" else theme.muted()
         self.status_label.configure(fg=color)
+
+    def _refresh_grips(self, widget=None) -> None:
+        widget = widget or self.root
+        try:
+            children = widget.winfo_children()
+        except Exception:
+            return
+        for child in children:
+            if isinstance(child, _ResizeGrip):
+                child.apply_colors()
+            self._refresh_grips(child)
 
     def _watch_theme(self) -> None:
         try:
@@ -525,6 +581,7 @@ class App:
                 {"role": "user", "content": source},
             ],
             source,
+            kind,
         )
 
     def start_fix(self) -> None:
@@ -562,6 +619,7 @@ class App:
                 {"role": "user", "content": source},
             ],
             source,
+            kind,
         )
 
     def _clipboard_source(self) -> str:
@@ -575,14 +633,24 @@ class App:
                 return converted
         return _repair_plain_lists(get_plain_text()).strip()
 
-    def _launch(self, messages: list[dict], source: str) -> None:
+    def _launch(self, messages: list[dict], source: str, kind: str = "fix") -> None:
         model = self.model_var.get().strip() or "GigaChat"
         thread = threading.Thread(
-            target=self._worker, args=(messages, source, model), daemon=True
+            target=self._worker, args=(messages, source, model, kind), daemon=True
         )
         thread.start()
 
-    def _worker(self, messages: list[dict], source: str, model: str) -> None:
+    def _worker(self, messages: list[dict], source: str, model: str, kind: str = "fix") -> None:
+        # Spell check runs in the worker thread: generating candidates for a
+        # couple of words takes a fraction of a second and must not freeze UI.
+        if kind == "fix":
+            try:
+                hint = spellcheck.build_hint(source)
+            except Exception:
+                hint = ""
+            if hint:
+                messages = [dict(message) for message in messages]
+                messages[0]["content"] = messages[0]["content"] + hint
         client = Client(
             auth_key=self.cfg.get("auth_key", ""),
             scope=self.cfg.get("scope", "GIGACHAT_API_PERS"),
@@ -813,9 +881,16 @@ class App:
             variable=spell_var,
         ).grid(row=1, column=1, sticky="w")
 
+        ttk.Label(tab_fix, text="Свои слова (по одному в строке)").pack(anchor="w")
+        custom_box = tk.Text(tab_fix, height=3, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1)
+        custom_box.pack(fill="x", pady=(4, 8))
+        _ResizeGrip(custom_box, 2, 10)
+        custom_box.insert("1.0", "\n".join(self.cfg.get("custom_words") or []))
+
         ttk.Label(tab_fix, text="Системный промпт").pack(anchor="w")
-        prompt_box = tk.Text(tab_fix, height=10, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1)
-        prompt_box.pack(fill="both", expand=True, pady=(4, 0))
+        prompt_box = tk.Text(tab_fix, height=7, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1)
+        prompt_box.pack(fill="x", pady=(4, 0))
+        _ResizeGrip(prompt_box, 3, 24)
         prompt_box.insert("1.0", self.cfg.get("system_prompt") or config.DEFAULT_SYSTEM_PROMPT)
 
         # --- translation tab ----------------------------------------------
@@ -828,7 +903,8 @@ class App:
             foreground=theme.muted(),
         ).pack(anchor="w", pady=(0, 6))
         translate_box = tk.Text(tab_tr, height=10, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1)
-        translate_box.pack(fill="both", expand=True)
+        translate_box.pack(fill="x")
+        _ResizeGrip(translate_box, 3, 24)
         translate_box.insert("1.0", self.cfg.get("translate_prompt") or config.DEFAULT_TRANSLATE_PROMPT)
 
         # --- shortcuts tab ------------------------------------------------
@@ -924,6 +1000,10 @@ class App:
             self.cfg["highlight_changes"] = bool(highlight_var.get())
             self.cfg["normalize_dashes"] = bool(dash_var.get())
             self.cfg["spellcheck"] = bool(spell_var.get())
+            raw_words = custom_box.get("1.0", "end-1c")
+            words = [w.strip() for w in re.split(r"[\s,;]+", raw_words) if w.strip()]
+            self.cfg["custom_words"] = words
+            spellcheck.set_custom_words(words)
             if self.cfg["spellcheck"]:
                 self._schedule_spell(self.input_text)
                 self._schedule_spell(self.output_text)

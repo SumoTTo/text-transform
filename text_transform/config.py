@@ -60,6 +60,7 @@ DEFAULTS = {
     "highlight_changes": True,
     "normalize_dashes": True,
     "spellcheck": True,
+    "custom_words": [],
     "temperature": 0.0,
     "window_geometry": "",
 }
