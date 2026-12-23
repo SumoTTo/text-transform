@@ -54,15 +54,24 @@ def run() -> None:
         root.update()
         check("cleared field shows Вставить", visible() == ["Вставить"], visible())
 
-        # layout independent hotkeys
+        # layout independent hotkeys.
+        # On Windows/Tk some setups set bit 0x8 on every key event (seen with
+        # the Russian layout), so the state below includes 0x8 on purpose;
+        # Alt is 0x20000.
         calls: list[str] = []
         app.start = lambda kind="fix": calls.append(kind)
         app.copy_result = lambda plain_only=False: calls.append("copy")
-        app._on_key(types.SimpleNamespace(state=0x0004, keycode=13, widget=app.input_text))
+        app._on_key(types.SimpleNamespace(state=0x000C, keycode=13, widget=app.input_text))
         check("Ctrl+Enter starts fix", calls == ["fix"], calls)
         calls.clear()
-        app._on_key(types.SimpleNamespace(state=0x0005, keycode=67, widget=app.input_text))
+        app._on_key(types.SimpleNamespace(state=0x000D, keycode=67, widget=app.input_text))
         check("Ctrl+Shift+C copies", calls == ["copy"], calls)
+        calls.clear()
+        app._on_key(types.SimpleNamespace(state=0x2000C, keycode=67, widget=app.input_text))
+        check("Ctrl+Alt+C copies plain text", calls == ["copy"], calls)
+        calls.clear()
+        result = app._on_key(types.SimpleNamespace(state=0x0008, keycode=81, widget=app.input_text))
+        check("plain key with 0x8 bit is ignored", result is None and calls == [], (result, calls))
 
         # dialogs
         app.open_settings()
@@ -106,8 +115,57 @@ def run() -> None:
                 after = int(target.cget("height"))
                 check("drag changes text height", after > before, (before, after))
 
+            fields = []
+
+            def find_fields(widget) -> None:
+                for child in widget.winfo_children():
+                    if child.winfo_class() in ("Text", "TEntry", "TCombobox"):
+                        fields.append(child)
+                    find_fields(child)
+
+            find_fields(windows[0])
+            unbound = [str(f) for f in fields if not f.bind("<KeyPress>")]
+            check("all settings fields have hotkey handler", not unbound, unbound)
+
             windows[0].grab_release()
             windows[0].destroy()
+
+        # ttk widgets selection works through the same handler
+        entry = ttk.Entry(root)
+        entry.insert(0, "Привет мир")
+        entry.selection_range(0, 6)
+        app._copy_selection(entry)
+        check("ttk entry selection copies", clipboard.get_plain_text() == "Привет", clipboard.get_plain_text())
+        app._select_all(entry)
+        check("ttk entry select all", app._selected_text(entry) == "Привет мир", app._selected_text(entry))
+
+        # paste replaces the selection
+        app.input_text.delete("1.0", "end")
+        app.input_text.edit_reset()
+        app.input_text.insert("1.0", "hello world")
+        app.input_text.tag_add("sel", "1.0", "1.5")
+        clipboard.set_text("X")
+        app._paste_into(app.input_text)
+        root.update()
+        check("paste replaces selection", app.input_text.get("1.0", "end-1c") == "X world",
+              app.input_text.get("1.0", "end-1c"))
+
+        # undo removes only the paste, then the typed text
+        app.input_text.delete("1.0", "end")
+        app.input_text.edit_reset()
+        for ch in "abc":
+            app.input_text.insert("insert", ch)
+        clipboard.set_text("ZZZ")
+        app._paste_into(app.input_text)
+        root.update()
+        check("typed + pasted", app.input_text.get("1.0", "end-1c") == "abcZZZ",
+              app.input_text.get("1.0", "end-1c"))
+        app._edit(app.input_text, "edit_undo")
+        check("undo removes paste only", app.input_text.get("1.0", "end-1c") == "abc",
+              app.input_text.get("1.0", "end-1c"))
+        app._edit(app.input_text, "edit_undo")
+        check("second undo removes typing", app.input_text.get("1.0", "end-1c") == "",
+              app.input_text.get("1.0", "end-1c"))
 
         # theme can switch back and forth without errors
         original = theme.is_dark()

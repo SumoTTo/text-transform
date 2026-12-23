@@ -320,21 +320,37 @@ class App:
 
     # ----------------------------------------------------------------- status
 
+    @staticmethod
+    def _alt_held() -> bool:
+        """Whether Alt is physically down right now (authoritative on Windows)."""
+        try:
+            import ctypes
+
+            return bool(ctypes.windll.user32.GetKeyState(0x12) & 0x8000)
+        except Exception:
+            return False
+
     def _on_key(self, event) -> str | None:
         """Layout independent shortcuts.
 
         Tk binds standard editing actions to latin keysyms, so with a Russian
         layout Ctrl+C/V/X/A/Z stop working. Handlers below use Windows virtual
         key codes, which depend on the physical key only.
+
+        Note: some machines report bit 0x8 on every key event (NumLock and
+        friends), so Alt must not be detected by that bit; it shows up as
+        0x20000 in Tk state and is also read straight from GetKeyState.
         """
-        if event.state & 0x0008:  # Alt
-            if (event.state & 0x0004) and event.keycode == 67:  # Ctrl+Alt+C
+        ctrl = bool(event.state & 0x0004)
+        shift = bool(event.state & 0x0001)
+        alt = bool(event.state & 0x20000) or self._alt_held()
+
+        if alt:
+            if ctrl and not shift and event.keycode == 67:  # Ctrl+Alt+C
                 self.copy_result(plain_only=True)
                 return "break"
             return None
 
-        ctrl = bool(event.state & 0x0004)
-        shift = bool(event.state & 0x0001)
         widget = event.widget
         vk = event.keycode
 
@@ -374,7 +390,17 @@ class App:
         try:
             return widget.get("sel.first", "sel.last")
         except Exception:
-            return ""
+            pass
+        # ttk.Entry / ttk.Combobox: read the selection through Tcl indices
+        try:
+            text = widget.get()
+            start = int(widget.tk.call(widget._w, "index", "sel.first"))
+            end = int(widget.tk.call(widget._w, "index", "sel.last"))
+            if 0 <= start < end:
+                return text[start:end]
+        except Exception:
+            pass
+        return ""
 
     def _copy_selection(self, widget) -> None:
         text = self._selected_text(widget)
@@ -385,6 +411,33 @@ class App:
             self._status("Скопировано", "ok")
         except Exception as exc:  # noqa: BLE001
             self._status(f"Не удалось скопировать: {exc}", "error")
+
+    def _delete_selection(self, widget) -> bool:
+        """Remove the selected fragment, if any; the caret stays where it was."""
+        try:
+            if isinstance(widget, tk.Text):
+                if not widget.tag_ranges("sel"):
+                    return False
+                start = widget.index("sel.first")
+                widget.delete("sel.first", "sel.last")
+                widget.mark_set("insert", start)
+                return True
+            if widget.selection_present():
+                try:
+                    start = widget.index("sel.first")
+                    end = widget.index("sel.last")
+                except Exception:
+                    start = int(widget.tk.call(widget._w, "index", "sel.first"))
+                    end = int(widget.tk.call(widget._w, "index", "sel.last"))
+                widget.delete(start, end)
+                try:
+                    widget.icursor(start)
+                except Exception:
+                    pass
+                return True
+        except Exception:
+            pass
+        return False
 
     def _paste_into(self, widget) -> None:
         try:
@@ -398,7 +451,17 @@ class App:
         if not text:
             return
         try:
+            widget.edit_separator()
+        except Exception:
+            pass
+        try:
+            # A selection is replaced, like in any editor.
+            self._delete_selection(widget)
             widget.insert("insert", text)
+        except Exception:
+            pass
+        try:
+            widget.edit_separator()
         except Exception:
             pass
 
@@ -410,7 +473,20 @@ class App:
             set_text(text)
             if str(widget.cget("state")) in ("readonly", "disabled"):
                 return
-            widget.delete("sel.first", "sel.last")
+            try:
+                widget.edit_separator()
+            except Exception:
+                pass
+            try:
+                widget.delete("sel.first", "sel.last")
+            except Exception:
+                start = int(widget.tk.call(widget._w, "index", "sel.first"))
+                end = int(widget.tk.call(widget._w, "index", "sel.last"))
+                widget.delete(start, end)
+            try:
+                widget.edit_separator()
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -419,7 +495,7 @@ class App:
         try:
             if isinstance(widget, tk.Text):
                 widget.tag_add("sel", "1.0", "end-1c")
-            elif isinstance(widget, tk.Entry):
+            else:
                 widget.selection_range(0, "end")
                 widget.icursor("end")
         except Exception:
@@ -428,9 +504,33 @@ class App:
     @staticmethod
     def _edit(widget, command: str) -> None:
         try:
-            getattr(widget, command)()
+            if command == "edit_undo":
+                # Tk's own <<Undo>> binding puts separators around undo, so the
+                # top of the stack is not merged with later edits.
+                try:
+                    widget.edit_separator()
+                except Exception:
+                    pass
+                widget.edit_undo()
+                try:
+                    widget.edit_separator()
+                except Exception:
+                    pass
+            else:
+                getattr(widget, command)()
         except Exception:
             pass
+
+    def _bind_hotkeys(self, widget) -> None:
+        """Attach the layout independent key handler to every editable field."""
+        try:
+            children = widget.winfo_children()
+        except Exception:
+            return
+        for child in children:
+            if child.winfo_class() in ("Text", "Entry", "TEntry", "TCombobox"):
+                child.bind("<KeyPress>", self._on_key)
+            self._bind_hotkeys(child)
 
     def _status(self, message: str, kind: str = "info") -> None:
         """Neutral text stays grey and fades away; errors stay red."""
@@ -605,6 +705,10 @@ class App:
 
         self.input_text.delete("1.0", "end")
         self.input_text.insert("1.0", source)
+        try:
+            self.input_text.edit_reset()
+        except Exception:
+            pass
         self._kind = kind
         self._mode = "clip"
         self._accum = []
@@ -698,6 +802,11 @@ class App:
         if self._kind == "fix" and self.highlight_var.get():
             self._highlight(source, result)
 
+        try:
+            self.output_text.edit_reset()
+        except Exception:
+            pass
+
         if self._mode == "clip":
             self._copy_payload(result)
             self.notify("Перевод в буфере обмена" if self._kind == "translate" else "Исправленный текст в буфере обмена")
@@ -787,11 +896,20 @@ class App:
             return
         self.input_text.delete("1.0", "end")
         self.input_text.insert("1.0", source)
+        try:
+            self.input_text.edit_reset()
+        except Exception:
+            pass
 
     def clear_all(self, silent: bool = False) -> None:
         self._clear_tags()
         self.input_text.delete("1.0", "end")
         self.output_text.delete("1.0", "end")
+        for widget in (self.input_text, self.output_text):
+            try:
+                widget.edit_reset()
+            except Exception:
+                pass
         self._reset_state()
         self._status("")
 
@@ -1023,8 +1141,7 @@ class App:
         ttk.Button(buttons, text="Сохранить", command=save).pack(side="right")
         ttk.Button(buttons, text="Отмена", command=win.destroy).pack(side="right", padx=6)
 
-        for widget in (key_entry, prompt_box, translate_box, keys_box):
-            widget.bind("<KeyPress>", self._on_key)
+        self._bind_hotkeys(win)
 
         self._apply_theme()
 
