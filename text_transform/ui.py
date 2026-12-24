@@ -204,10 +204,12 @@ class App:
 
         # Right hand side: one action group per state (paste / fix+translate / copy).
         self.btn_copy = ttk.Button(row, text="Копировать", command=self.copy_result)
+        self.btn_copy_close = ttk.Button(row, text="Копировать и закрыть", command=self.copy_and_close)
         self.btn_translate = ttk.Button(row, text="Перевести", command=lambda: self.start("translate"))
         self.btn_fix = ttk.Button(row, text="Исправить", command=lambda: self.start("fix"))
         self.btn_paste = ttk.Button(row, text="Вставить", command=self.paste_from_clipboard)
-        self.btn_copy.pack(side="right")
+        self.btn_copy_close.pack(side="right")
+        self.btn_copy.pack(side="right", padx=(0, 6))
         self.btn_translate.pack(side="right", padx=(0, 6))
         self.btn_fix.pack(side="right", padx=(0, 6))
         self.btn_paste.pack(side="right")
@@ -616,10 +618,11 @@ class App:
         self._primary_state = state
         if self._busy:
             return
-        for button in (self.btn_paste, self.btn_fix, self.btn_translate, self.btn_copy):
+        for button in (self.btn_paste, self.btn_fix, self.btn_translate, self.btn_copy, self.btn_copy_close):
             button.pack_forget()
         if state == "copy":
-            self.btn_copy.pack(side="right")
+            self.btn_copy_close.pack(side="right")
+            self.btn_copy.pack(side="right", padx=(0, 6))
         elif state == "actions":
             self.btn_translate.pack(side="right", padx=(0, 6))
             self.btn_fix.pack(side="right", padx=(0, 6))
@@ -636,7 +639,7 @@ class App:
     def _set_busy(self, busy: bool, action: str = "fix") -> None:
         self._busy = busy
         if busy:
-            for button in (self.btn_paste, self.btn_fix, self.btn_translate, self.btn_copy):
+            for button in (self.btn_paste, self.btn_fix, self.btn_translate, self.btn_copy, self.btn_copy_close):
                 button.configure(state="disabled")
             target = self.btn_translate if action == "translate" else self.btn_fix
             target.configure(text="Перевожу…" if action == "translate" else "Исправляю…")
@@ -645,6 +648,7 @@ class App:
             self.btn_translate.configure(text="Перевести", state="normal")
             self.btn_paste.configure(state="normal")
             self.btn_copy.configure(state="normal")
+            self.btn_copy_close.configure(state="normal")
             self._set_state(self._primary_state)
 
     # --------------------------------------------------------------- actions
@@ -888,6 +892,14 @@ class App:
         self._status("Скопировано", "ok")
         # Copying finishes the round: offer the actions again for the same text.
         self._set_state("actions")
+
+    def copy_and_close(self) -> None:
+        text = self.output_text.get("1.0", "end-1c").strip()
+        if not text:
+            self._status("Нечего копировать", "error")
+            return
+        self._copy_payload(text)
+        self.hide()
 
     def paste_from_clipboard(self) -> None:
         source = self._clipboard_source()

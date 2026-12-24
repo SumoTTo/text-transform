@@ -22,7 +22,7 @@ def run() -> None:
     saved_clip = clipboard.get_plain_text()
 
     def visible() -> list[str]:
-        buttons = (app.btn_paste, app.btn_fix, app.btn_translate, app.btn_copy)
+        buttons = (app.btn_paste, app.btn_fix, app.btn_translate, app.btn_copy, app.btn_copy_close)
         return [b.cget("text") for b in buttons if b.winfo_manager()]
 
     try:
@@ -40,7 +40,7 @@ def run() -> None:
         app._accum = ["Текст с ошибкой"]
         app._mode = "ui"
         app._finish_ok("Текст с ашипкой", "GigaChat-3-Pro")
-        check("result shows Копировать", visible() == ["Копировать"], visible())
+        check("result shows Копировать", visible() == ["Копировать", "Копировать и закрыть"], visible())
         check("correction highlighted", bool(app.output_text.tag_ranges("fix")))
 
         app.copy_result(plain_only=True)
@@ -166,6 +166,19 @@ def run() -> None:
         app._edit(app.input_text, "edit_undo")
         check("second undo removes typing", app.input_text.get("1.0", "end-1c") == "",
               app.input_text.get("1.0", "end-1c"))
+
+        # copy and close puts the result on the clipboard and hides the window
+        app.output_text.delete("1.0", "end")
+        app.output_text.insert("1.0", "Готовый текст")
+        clipboard.set_text("")
+        app.copy_and_close()
+        root.update()
+        check("copy and close copies text", clipboard.get_plain_text() == "Готовый текст",
+              clipboard.get_plain_text())
+        check("copy and close hides window", root.state() == "withdrawn", root.state())
+        app.show()
+        root.update()
+        check("reopened window is visible", root.state() == "normal", root.state())
 
         # theme can switch back and forth without errors
         original = theme.is_dark()
